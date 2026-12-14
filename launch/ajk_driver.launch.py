@@ -25,6 +25,9 @@ ARGUMENTS = [
      'AJK steering deviation from 512 at full command'),
     ('translation_reverse', 'false', bool, 'Reverse translation'),
     ('steering_reverse', 'false', bool, 'Reverse steering'),
+    ('reverse_steering_flip', 'true', bool,
+     'Mirror steering while backing up (AJK steering keeps its left/right '
+     'meaning in reverse)'),
     ('failsafe_timeout', '1.0', float,
      'Seconds without /rc_pwm before sending neutral'),
     ('engine_speed', '0E0E', str, 'Engine speed word (4 hex digits)'),

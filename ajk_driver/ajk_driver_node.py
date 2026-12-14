@@ -69,6 +69,7 @@ class AjkDriverNode(Node):
         self.declare_parameter('steering_max', 288)
         self.declare_parameter('translation_reverse', False)
         self.declare_parameter('steering_reverse', False)
+        self.declare_parameter('reverse_steering_flip', True)
         self.declare_parameter('failsafe_timeout', 1.0)
         self.declare_parameter('engine_speed', '0E0E')
         self.declare_parameter('maxspeed_limit', '0050')
@@ -94,6 +95,8 @@ class AjkDriverNode(Node):
             self.get_parameter('translation_reverse').value)
         self.steering_reverse = bool(
             self.get_parameter('steering_reverse').value)
+        self.reverse_steering_flip = bool(
+            self.get_parameter('reverse_steering_flip').value)
         self.failsafe_timeout = float(
             self.get_parameter('failsafe_timeout').value)
         self.engine_speed = parse_hex_word(
@@ -192,6 +195,7 @@ class AjkDriverNode(Node):
             self.steering_max,
             self.translation_reverse,
             self.steering_reverse,
+            self.reverse_steering_flip,
         )
         with self._lock:
             self._translation = translation

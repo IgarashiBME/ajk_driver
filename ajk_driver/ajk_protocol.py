@@ -48,13 +48,21 @@ def mix_to_ajk(
         translation_max: int,
         steering_max: int,
         translation_reverse: bool = False,
-        steering_reverse: bool = False) -> tuple[int, int]:
+        steering_reverse: bool = False,
+        reverse_steering_flip: bool = False) -> tuple[int, int]:
     """
     Convert left/right RC PWM to AJK translation and steering values.
 
     ``translation = (left + right) / 2`` and ``steering = (right - left) / 2``
     in normalized units, so a faster right side (counter-clockwise, ENU
     positive yaw) produces steering above neutral, which turns the AJK left.
+
+    The AJK steering value keeps its left/right meaning while backing up, so
+    the machine then rotates the other way, like a car's steering wheel.
+    With ``reverse_steering_flip`` the steering is mirrored around neutral
+    whenever the resulting translation is backward, so ``[left, right]``
+    keeps meaning the rotation seen from above in both directions (as the
+    ROS 1 controller did). A pivot turn (neutral translation) is not flipped.
     """
     for name, value in (
             ('translation_max', translation_max),
@@ -72,8 +80,13 @@ def mix_to_ajk(
     if steering_reverse:
         steering = -steering
 
+    translation_value = clamp_ajk(
+        AJK_NEUTRAL + round(translation * translation_max))
+    if reverse_steering_flip and translation_value < AJK_NEUTRAL:
+        steering = -steering
+
     return (
-        clamp_ajk(AJK_NEUTRAL + round(translation * translation_max)),
+        translation_value,
         clamp_ajk(AJK_NEUTRAL + round(steering * steering_max)),
     )
 

@@ -28,6 +28,13 @@ steering    = 512 + round((right - left) / 2 * steering_max)
 steering が 512 を超え、AJK は左旋回します。ピボット旋回 `[1250, 1750]` は
 translation 中立・steering のみになります。
 
+AJK の steering は後退中も左右の意味が変わらない（車のハンドルと同じく、後退中は
+上から見た回転方向が逆になる）ため、`reverse_steering_flip`（既定 true）のときは
+translation が 512 未満（後退）の間だけ steering を 512 を中心に反転します。
+これで `/rc_pwm` の `[L, R]` は前進・後退とも「上から見た回転方向」（R > L で反時計回り）
+の意味になり、ROS 1 の `qgc_look_ahead.py`（後退時に steering の符号を反転）と同じ動作に
+なります。ピボット旋回（translation 中立）は反転しません。
+
 既定値 `translation_max=300`、`steering_max=288` は ROS 1 の
 `FB_OPTIMUM` と `LEFT_PIVOT`/`RIGHT_PIVOT` に合わせています。
 
@@ -118,6 +125,7 @@ ros2 run roboteq_driver roboteq_teleop_node --ros-args -p pwm_offset:=100
 | `steering_max` | `288` | 最大指令時の steering の 512 からの差（0〜340） |
 | `translation_reverse` | `false` | 前後進の符号反転 |
 | `steering_reverse` | `false` | 旋回の符号反転 |
+| `reverse_steering_flip` | `true` | 後退中だけ旋回を反転（上記「変換」参照） |
 | `failsafe_timeout` | `1.0` | 指令途絶から中立までの時間（秒） |
 | `engine_speed` | `0E0E` | エンジン回転数ワード |
 | `maxspeed_limit` | `0050` | 最高速度制限ワード |

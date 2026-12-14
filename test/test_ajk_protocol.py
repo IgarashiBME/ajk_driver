@@ -123,3 +123,31 @@ def test_command_timeout():
     assert command_has_timed_out(None, 10.0, 1.0)
     assert not command_has_timed_out(9.5, 10.0, 1.0)
     assert command_has_timed_out(9.0, 10.0, 1.0)
+
+
+def test_forward_steering_is_not_flipped():
+    # forward, right side faster (counter-clockwise): steering above neutral
+    translation, steering = mix(1650, 1750, reverse_steering_flip=True)
+    assert translation > AJK_NEUTRAL
+    assert steering > AJK_NEUTRAL
+
+
+def test_backward_steering_is_flipped():
+    # backward, right side faster (counter-clockwise seen from above): the
+    # AJK needs steering below neutral to rotate this way while reversing
+    translation, steering = mix(1350, 1450, reverse_steering_flip=True)
+    assert translation < AJK_NEUTRAL
+    assert steering < AJK_NEUTRAL
+    assert mix(1350, 1450)[1] == 2 * AJK_NEUTRAL - steering
+
+
+def test_pivot_is_not_flipped():
+    assert mix(1250, 1750, reverse_steering_flip=True) == mix(1250, 1750)
+
+
+def test_backward_flip_uses_translation_after_translation_reverse():
+    # physically forward after translation_reverse: no flip
+    translation, steering = mix(
+        1350, 1450, translation_reverse=True, reverse_steering_flip=True)
+    assert translation > AJK_NEUTRAL
+    assert steering > AJK_NEUTRAL
