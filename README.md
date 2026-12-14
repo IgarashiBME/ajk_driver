@@ -11,6 +11,8 @@ ROS 1 版の AJK 制御ノード（`controller.py`）を置き換えます。
   - `look_ahead_control` は `driver_mix=0.0`（roboteq_driver と同じ）で使用
 - Subscribe: `/parameter_events`
   - `/mavlink_bridge_node` の `ajk_engine` を監視し、0.5 以上でエンジン ON
+- Service client: `/mavlink_bridge_node/get_parameters`
+  - `ajk_engine` を 1 秒ごとに問い合わせ、取りこぼした変更を補正する
 - 出力: TWE-Lite へのシリアル送信のみ（受信機からの応答はない）
 
 ## 変換
@@ -51,10 +53,15 @@ ST <translation> <steering> <engine_speed> <engine> <autonomous>
 ## エンジン ON/OFF
 
 QGC のパラメータ `ajk_engine` を 1 にすると ON、0 にすると OFF です
-（mavlink_ros2_bridge 側の対応が必要）。
+（mavlink_ros2_bridge を `enable_ajk_params:=true` で起動する必要があります）。
 
-- 本ドライバの起動時、シリアル再接続時は必ず OFF から始まります。
-- ブリッジが再起動して `ajk_engine` が新規宣言されたときも、その値（0）に従います。
+- 変更は `/parameter_events` ですぐに反映し、さらに `engine_poll_period`（1 秒）ごとに
+  ブリッジへ値を問い合わせて補正します。ブリッジだけが再起動した場合の通知の取りこぼしも、
+  この問い合わせで OFF に戻ります。
+- 次の場合はエンジン OFF にします。
+  - 本ドライバの起動時、シリアル再接続時
+  - ブリッジが見つからないとき、`engine_poll_timeout`（2 秒）以内に応答がないとき
+  - ブリッジに `ajk_engine` がないとき（`enable_ajk_params` が false）
 - 本体再起動後に QGC の表示が 1 のまま残ることがあります。その場合は一度 0 にしてから
   1 にしてください。
 - QGC のパラメータファイル読み込みに `ajk_engine=1` が含まれていると、
@@ -118,6 +125,8 @@ ros2 run roboteq_driver roboteq_teleop_node --ros-args -p pwm_offset:=100
 | `frame_period` | `0.060` | フレーム送信周期（秒） |
 | `engine_param_node` | `/mavlink_bridge_node` | エンジンパラメータを持つノード |
 | `engine_param_name` | `ajk_engine` | エンジンパラメータ名 |
+| `engine_poll_period` | `1.0` | ブリッジへの問い合わせ間隔（秒） |
+| `engine_poll_timeout` | `2.0` | 応答がなければエンジン OFF にするまでの時間（秒） |
 
 ## テスト
 

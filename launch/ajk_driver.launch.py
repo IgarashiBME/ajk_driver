@@ -35,6 +35,10 @@ ARGUMENTS = [
      'Node whose parameter switches the engine'),
     ('engine_param_name', 'ajk_engine', str,
      'Parameter that switches the engine (>= 0.5 means on)'),
+    ('engine_poll_period', '1.0', float,
+     'Seconds between engine parameter queries to the bridge'),
+    ('engine_poll_timeout', '2.0', float,
+     'Seconds without a query answer before the engine is switched off'),
 ]
 
 

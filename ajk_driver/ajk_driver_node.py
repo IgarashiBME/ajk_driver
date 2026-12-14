@@ -16,9 +16,11 @@ from ajk_driver.ajk_serial import AjkSerial
 from ajk_driver.ajk_serial import MultiplePortsFoundError
 from ajk_driver.ajk_serial import PortNotFoundError
 from ajk_driver.ajk_serial import resolve_serial_port
+from ajk_driver.engine_state import EngineState
 from rcl_interfaces.msg import ParameterEvent
 from rcl_interfaces.msg import ParameterType
 from rcl_interfaces.msg import ParameterValue
+from rcl_interfaces.srv import GetParameters
 import rclpy
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -74,6 +76,8 @@ class AjkDriverNode(Node):
         self.declare_parameter('frame_period', 0.060)
         self.declare_parameter('engine_param_node', '/mavlink_bridge_node')
         self.declare_parameter('engine_param_name', 'ajk_engine')
+        self.declare_parameter('engine_poll_period', 1.0)
+        self.declare_parameter('engine_poll_timeout', 2.0)
 
         self.serial_port = str(self.get_parameter('serial_port').value)
         self.serial_port_pattern = str(
@@ -102,6 +106,10 @@ class AjkDriverNode(Node):
             self.get_parameter('engine_param_node').value)
         self.engine_param_name = str(
             self.get_parameter('engine_param_name').value)
+        self.engine_poll_period = float(
+            self.get_parameter('engine_poll_period').value)
+        self.engine_poll_timeout = float(
+            self.get_parameter('engine_poll_timeout').value)
 
         self._validate_parameters()
 
@@ -110,8 +118,11 @@ class AjkDriverNode(Node):
         self._translation = AJK_NEUTRAL
         self._steering = AJK_NEUTRAL
         self._last_command_time: float | None = None
-        self._engine_on = False
+        self._engine = EngineState()
         self._failsafe_active = True
+        self._engine_future = None
+        self._engine_request_time = 0.0
+        self._engine_undeclared_logged = False
 
         rc_qos = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
         self.create_subscription(
@@ -122,6 +133,9 @@ class AjkDriverNode(Node):
             self._parameter_event_callback,
             qos_profile_parameter_events,
         )
+        self._engine_client = self.create_client(
+            GetParameters, f'{self.engine_param_node}/get_parameters')
+        self.create_timer(self.engine_poll_period, self._poll_engine)
 
         self.get_logger().info(
             'AJK driver started '
@@ -151,6 +165,10 @@ class AjkDriverNode(Node):
             raise ValueError('failsafe_timeout must be greater than zero')
         if self.char_interval < 0.0:
             raise ValueError('char_interval must not be negative')
+        if self.engine_poll_period <= 0.0:
+            raise ValueError('engine_poll_period must be greater than zero')
+        if self.engine_poll_timeout <= 0.0:
+            raise ValueError('engine_poll_timeout must be greater than zero')
         if self.frame_period <= self.char_interval * FRAME_LENGTH:
             raise ValueError(
                 'frame_period must be longer than one frame transmission '
@@ -194,13 +212,76 @@ class AjkDriverNode(Node):
                     f'Ignoring {self.engine_param_name}: unsupported type '
                     f'{parameter.value.type}')
                 continue
-            self._set_engine(engine_on, 'parameter update')
+            now = time.monotonic()
+            self._update_engine(
+                lambda: self._engine.apply_event(engine_on, now),
+                'parameter event')
 
-    def _set_engine(self, engine_on: bool, reason: str) -> None:
-        """Change the engine flag and log transitions."""
+    def _poll_engine(self) -> None:
+        """
+        Ask the bridge for the engine parameter; switch off if it is gone.
+
+        Events alone are not enough: a restarted bridge declares the
+        parameter (value 0) before this node has matched its event
+        publisher, so that event can be lost and the engine would stay on.
+        """
+        now = time.monotonic()
+        future = self._engine_future
+        if future is not None and not future.done():
+            if now - self._engine_request_time < self.engine_poll_timeout:
+                return
+            future.cancel()
+            self._engine_future = None
+            self._update_engine(
+                self._engine.force_off,
+                f'no answer from {self.engine_param_node}')
+
+        if not self._engine_client.service_is_ready():
+            self._update_engine(
+                self._engine.force_off,
+                f'{self.engine_param_node} not available')
+            return
+
+        request = GetParameters.Request(names=[self.engine_param_name])
+        self._engine_request_time = now
+        self._engine_future = self._engine_client.call_async(request)
+        self._engine_future.add_done_callback(
+            lambda done, sent=now: self._on_engine_poll(done, sent))
+
+    def _on_engine_poll(self, future, request_time: float) -> None:
+        """Apply a poll answer; an undeclared parameter means engine off."""
+        if future.cancelled():
+            return
+        try:
+            response = future.result()
+        except Exception as error:  # noqa: B902 - any failure means no answer
+            self.get_logger().warn(
+                f'Engine parameter query failed: {error}',
+                throttle_duration_sec=5.0)
+            return
+
+        values = list(response.values) if response is not None else []
+        engine_on = parameter_value_is_on(values[0]) if values else None
+        if engine_on is None:
+            if not self._engine_undeclared_logged:
+                self.get_logger().warn(
+                    f'{self.engine_param_name} is not available on '
+                    f'{self.engine_param_node} (enable_ajk_params:=true?); '
+                    'engine stays OFF')
+                self._engine_undeclared_logged = True
+            engine_on = False
+            reason = f'{self.engine_param_name} not declared'
+        else:
+            self._engine_undeclared_logged = False
+            reason = 'bridge parameter sync'
+        self._update_engine(
+            lambda: self._engine.apply_poll(engine_on, request_time), reason)
+
+    def _update_engine(self, update, reason: str) -> None:
+        """Run one EngineState update under the lock and log transitions."""
         with self._lock:
-            changed = self._engine_on != engine_on
-            self._engine_on = engine_on
+            changed = update()
+            engine_on = self._engine.on
         if changed:
             state = 'ON' if engine_on else 'OFF'
             self.get_logger().info(f'Engine {state} ({reason})')
@@ -212,7 +293,7 @@ class AjkDriverNode(Node):
                 self._last_command_time, now, self.failsafe_timeout)
             translation = self._translation
             steering = self._steering
-            engine_on = self._engine_on
+            engine_on = self._engine.on
             entering_failsafe = timed_out and not self._failsafe_active
             leaving_failsafe = not timed_out and self._failsafe_active
             self._failsafe_active = timed_out
@@ -241,7 +322,7 @@ class AjkDriverNode(Node):
             self._last_command_time = None
             self._translation = AJK_NEUTRAL
             self._steering = AJK_NEUTRAL
-        self._set_engine(False, 'serial (re)connect')
+        self._update_engine(self._engine.force_off, 'serial (re)connect')
 
     def _connect(self) -> bool:
         """Discover and open the TWE-Lite port; start neutral and engine off."""
